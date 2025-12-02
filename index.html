@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Perspective Calculator</title>
+    <script src="https://cdn.plot.ly/plotly-2.24.1.min.js"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 20px; background: #f5f5f5; color: #333; }
+        .container { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: 300px 1fr; gap: 20px; }
+        .controls { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .plot-area { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); min-height: 600px; }
+        
+        .control-group { margin-bottom: 20px; }
+        .control-group label { display: block; font-weight: bold; margin-bottom: 5px; font-size: 0.9em; }
+        .control-group input { width: 100%; }
+        .value-display { float: right; font-weight: normal; color: #666; }
+        
+        .results-box { margin-top: 20px; padding: 15px; background: #f0f7ff; border-radius: 6px; border-left: 4px solid #007bff; }
+        .result-item { margin-bottom: 8px; }
+        .result-label { font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.5px; color: #555; }
+        .result-value { font-size: 1.1em; font-weight: bold; }
+        .color-ground { color: #8B4513; }
+        .color-tree { color: #228B22; }
+
+        h2 { margin-top: 0; }
+        
+        @media (max-width: 800px) {
+            .container { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="controls">
+        <h2>Parameters</h2>
+        
+        <div class="control-group">
+            <label>Camera Height (H) <span id="val-H" class="value-display">2.0m</span></label>
+            <input type="range" id="in-H" min="0.5" max="20" step="0.1" value="2.0">
+        </div>
+
+        <div class="control-group">
+            <label>Treeline Dist (T) <span id="val-T" class="value-display">500m</span></label>
+            <input type="range" id="in-T" min="50" max="1000" step="10" value="500">
+        </div>
+
+        <div class="control-group">
+            <label>Tree Height (R) <span id="val-R" class="value-display">25m</span></label>
+            <input type="range" id="in-R" min="5" max="100" step="1" value="25">
+        </div>
+
+        <div class="control-group">
+            <label>Terrain Rise (D) <span id="val-D" class="value-display">0m</span></label>
+            <input type="range" id="in-D" min="-50" max="100" step="1" value="0">
+        </div>
+
+        <div class="control-group">
+            <label>Object Dist (P) <span id="val-P" class="value-display">100m</span></label>
+            <input type="range" id="in-P" min="10" max="900" step="10" value="100">
+        </div>
+
+        <div class="results-box">
+            <div class="result-item">
+                <div class="result-label">Object backed by Ground</div>
+                <div class="result-value color-ground" id="res-ground">0.0 - 0.0m</div>
+            </div>
+            <div class="result-item">
+                <div class="result-label">Object backed by Trees</div>
+                <div class="result-value color-tree" id="res-tree">0.0 - 0.0m</div>
+            </div>
+        </div>
+        
+        <p style="font-size: 0.8em; color: #888; margin-top: 20px;">
+            *Adjust slider "Object Dist" to move the red indicator line.
+        </p>
+    </div>
+
+    <div class="plot-area">
+        <div id="graph" style="width: 100%; height: 600px;"></div>
+    </div>
+</div>
+
+<script>
+    // State object to hold values
+    const state = { H: 2.0, T: 500, R: 25, D: 0, P: 100 };
+
+    // DOM Elements
+    const inputs = {
+        H: document.getElementById('in-H'),
+        T: document.getElementById('in-T'),
+        R: document.getElementById('in-R'),
+        D: document.getElementById('in-D'),
+        P: document.getElementById('in-P')
+    };
+    
+    const displays = {
+        H: document.getElementById('val-H'),
+        T: document.getElementById('val-T'),
+        R: document.getElementById('val-R'),
+        D: document.getElementById('val-D'),
+        P: document.getElementById('val-P')
+    };
+
+    const resGround = document.getElementById('res-ground');
+    const resTree = document.getElementById('res-tree');
+
+    // Calculation Logic (Ported from Python)
+    function calculate() {
+        const { H, T, R, D, P } = state;
+
+        // Ensure P doesn't exceed T for graph sanity
+        const safeP = Math.min(P, T);
+
+        // Linear functions
+        // Terrain: y = (D/T) * x
+        const groundY = (x) => (D / T) * x;
+        
+        // LoS Base: y = H + m*x
+        const mBase = (D - H) / T;
+        const losBaseY = (x) => H + (mBase * x);
+
+        // LoS Top: y = H + m*x
+        const mTop = ((D + R) - H) / T;
+        const losTopY = (x) => H + (mTop * x);
+
+        // Values at P
+        const valGround = groundY(safeP);
+        const valBase = losBaseY(safeP);
+        const valTop = losTopY(safeP);
+
+        return { valGround, valBase, valTop, groundY, losBaseY, losTopY };
+    }
+
+    // Update Plot Routine
+    function update() {
+        // Sync State
+        Object.keys(inputs).forEach(k => {
+            state[k] = parseFloat(inputs[k].value);
+            displays[k].textContent = state[k] + 'm';
+        });
+
+        const { H, T, R, D, P } = state;
+        const calc = calculate();
+
+        // Update Text Results
+        resGround.textContent = `${calc.valGround.toFixed(2)}m - ${calc.valBase.toFixed(2)}m`;
+        resTree.textContent = `${calc.valBase.toFixed(2)}m - ${calc.valTop.toFixed(2)}m`;
+
+        // Generate Line Data
+        const xVals = [0, T];
+        const yGround = [0, D];
+        const yBase = [H, D];
+        const yTop = [H, D + R];
+
+        // Traces
+        const traceGround = {
+            x: xVals, y: yGround, mode: 'lines', name: 'Terrain',
+            line: { color: 'green', width: 2 },
+            fill: 'tozeroy', fillcolor: 'rgba(144, 238, 144, 0.2)'
+        };
+
+        const traceTreeLine = {
+            x: [T, T], y: [D, D + R], mode: 'lines', name: 'Treeline',
+            line: { color: 'black', width: 4 }
+        };
+
+        const traceCam = {
+            x: [0], y: [H], mode: 'markers', name: 'Camera',
+            marker: { color: 'blue', size: 12 }
+        };
+
+        const traceLosTop = {
+            x: xVals, y: yTop, mode: 'lines', name: 'LoS (Top)',
+            line: { color: 'blue', dash: 'dash', width: 1 }, hoverinfo: 'skip'
+        };
+        
+        const traceLosBase = {
+            x: xVals, y: yBase, mode: 'lines', name: 'LoS (Base)',
+            line: { color: 'magenta', dash: 'dash', width: 1 }, hoverinfo: 'skip'
+        };
+
+        // Vertical Bars for Object Zones (using Shapes is cleaner, but lines work for legend)
+        // Object Ground Zone
+        const traceObjectGround = {
+            x: [P, P], y: [calc.valGround, calc.valBase],
+            mode: 'lines', name: 'Zone: Ground',
+            line: { color: 'brown', width: 8, opacity: 0.7 }
+        };
+
+        // Object Tree Zone
+        const traceObjectTree = {
+            x: [P, P], y: [calc.valBase, calc.valTop],
+            mode: 'lines', name: 'Zone: Trees',
+            line: { color: 'green', width: 8, opacity: 0.7 }
+        };
+
+        const data = [traceGround, traceTreeLine, traceCam, traceLosTop, traceLosBase, traceObjectGround, traceObjectTree];
+
+        const layout = {
+            title: 'Object Visual Horizon Constraint',
+            xaxis: { title: 'Distance (m)', range: [-10, T + 50] },
+            yaxis: { title: 'Height (m)', range: [Math.min(0, D)-2, Math.max(H, D+R)*1.2] },
+            hovermode: 'closest',
+            shapes: [
+                // Add a text box or arrow if needed
+            ],
+            annotations: [
+                {
+                    x: P, y: calc.valTop,
+                    text: `Max: ${calc.valTop.toFixed(1)}m`,
+                    showarrow: true, arrowhead: 1, ax: 0, ay: -20
+                }
+            ]
+        };
+
+        const config = { responsive: true };
+
+        Plotly.newPlot('graph', data, layout, config);
+    }
+
+    // Attach Listeners
+    Object.values(inputs).forEach(input => {
+        input.addEventListener('input', update);
+    });
+
+    // Initial Run
+    update();
+
+</script>
+
+</body>
+</html>
